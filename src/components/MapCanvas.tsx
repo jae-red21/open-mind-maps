@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { EdgeDoc, NodeDoc, StrokeDoc } from '../types';
 import { NODE_COLORS } from '../types';
+import { EyeIcon, FitIcon, LinkIcon, MinusIcon, PenIcon, PlusIcon, TrashIcon, XIcon } from './icons';
 
 interface Props {
+  focusNode?: { id: string; nonce: number } | null;
   nodes: NodeDoc[];
   edges: EdgeDoc[];
   strokes: StrokeDoc[];
@@ -20,27 +22,50 @@ interface Props {
 type Mode = 'move' | 'connect' | 'sketch';
 
 const NODE_W = 176;
-const lineCount = (label: string) => Math.min(3, Math.max(1, Math.ceil(label.length / 20)));
-const nodeH = (label: string) => 44 + (lineCount(label) - 1) * 18;
+const LINE_UNITS = 21; // approx. characters per line; wide (CJK) chars count double
+const charUnits = (ch: string) =>
+  /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60]/.test(ch) ? 2 : 1;
+const textUnits = (text: string) => [...text].reduce((sum, ch) => sum + charUnits(ch), 0);
 
-function wrapLabel(label: string): string[] {
-  const words = label.split(/\s+/).filter(Boolean);
-  if (words.length === 0) return [''];
+export function wrapLabel(label: string): string[] {
+  const text = label.trim();
+  if (!text) return [''];
+  // Tokenize into words, but split spaceless runs (e.g. Chinese) per character
+  // so long labels wrap instead of overflowing the node.
+  const tokens: string[] = [];
+  for (const word of text.split(/\s+/)) {
+    if (textUnits(word) <= LINE_UNITS) tokens.push(word);
+    else {
+      let chunk = '';
+      for (const ch of word) {
+        if (textUnits(chunk + ch) > LINE_UNITS && chunk) {
+          tokens.push(chunk);
+          chunk = ch;
+        } else chunk += ch;
+      }
+      if (chunk) tokens.push(chunk);
+    }
+  }
   const lines: string[] = [];
   let cur = '';
-  for (const word of words) {
-    if ((cur + ' ' + word).trim().length > 20 && cur) {
+  for (const token of tokens) {
+    const joined = cur ? `${cur} ${token}` : token;
+    if (textUnits(joined) > LINE_UNITS && cur) {
       lines.push(cur);
-      cur = word;
-    } else cur = (cur + ' ' + word).trim();
-    if (lines.length === 2) break;
+      cur = token;
+      if (lines.length === 3) break;
+    } else cur = joined;
   }
   if (cur && lines.length < 3) lines.push(cur);
-  if (lines.join(' ').length < label.length && lines.length === 3) {
-    lines[2] = lines[2].slice(0, 19) + '…';
+  const shown = lines.join(' ').replace(/\s/g, '');
+  if (shown.length < text.replace(/\s/g, '').length && lines.length === 3) {
+    let last = lines[2];
+    while (textUnits(last) > LINE_UNITS - 1) last = last.slice(0, -1);
+    lines[2] = last + '…';
   }
   return lines.slice(0, 3);
 }
+const nodeH = (label: string) => 46 + (wrapLabel(label).length - 1) * 19;
 
 export default function MapCanvas(props: Props) {
   const { nodes, edges, strokes } = props;
@@ -53,6 +78,7 @@ export default function MapCanvas(props: Props) {
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [connectFrom, setConnectFrom] = useState<string | null>(null);
   const [draftStroke, setDraftStroke] = useState<{ x: number; y: number }[]>([]);
+  const [dragPos, setDragPos] = useState<{ id: string; x: number; y: number } | null>(null);
 
   const dragRef = useRef<{
     kind: 'pan' | 'node' | 'sketch' | 'pinch';
@@ -66,7 +92,14 @@ export default function MapCanvas(props: Props) {
   const pointersRef = useRef(new Map<number, { x: number; y: number }>());
   const pinchRef = useRef<{ dist: number; k: number } | null>(null);
 
-  const nodeById = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
+  const effectiveNodes = useMemo(
+    () =>
+      dragPos
+        ? nodes.map((n) => (n.id === dragPos.id ? { ...n, x: dragPos.x, y: dragPos.y } : n))
+        : nodes,
+    [nodes, dragPos],
+  );
+  const nodeById = useMemo(() => new Map(effectiveNodes.map((n) => [n.id, n])), [effectiveNodes]);
   const selected = selectedId ? nodeById.get(selectedId) : undefined;
 
   const toWorld = useCallback(
@@ -111,6 +144,21 @@ export default function MapCanvas(props: Props) {
       return () => clearTimeout(t);
     }
   }, [mapKey, fit]);
+
+  const focusNonce = props.focusNode?.nonce;
+  useEffect(() => {
+    if (!props.focusNode) return;
+    const node = nodes.find((n) => n.id === props.focusNode?.id);
+    const rect = svgRef.current?.getBoundingClientRect();
+    if (!node || !rect) return;
+    setSelectedId(node.id);
+    setView((v) => ({
+      ...v,
+      tx: rect.width / 2 - node.x * v.k,
+      ty: rect.height / 2 - node.y * v.k,
+    }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusNonce]);
 
   const zoomBy = (factor: number, cx?: number, cy?: number) => {
     const rect = svgRef.current?.getBoundingClientRect();
@@ -207,14 +255,12 @@ export default function MapCanvas(props: Props) {
     if (drag.kind === 'pan') {
       setView((v) => ({ ...v, tx: drag.origX + dx, ty: drag.origY + dy }));
     } else if (drag.kind === 'node' && drag.nodeId && drag.moved) {
-      const node = nodeById.get(drag.nodeId);
-      if (node) {
-        props.onUpdateNode({
-          ...node,
-          x: drag.origX + dx / view.k,
-          y: drag.origY + dy / view.k,
-        });
-      }
+      // Local-only during the drag; persisted once on release.
+      setDragPos({
+        id: drag.nodeId,
+        x: drag.origX + dx / view.k,
+        y: drag.origY + dy / view.k,
+      });
     } else if (drag.kind === 'sketch') {
       const p = toWorld(e.clientX, e.clientY);
       setDraftStroke((s) => [...s, p]);
@@ -227,6 +273,11 @@ export default function MapCanvas(props: Props) {
     if (drag?.kind === 'sketch' && draftStroke.length > 1) {
       props.onAddStroke(draftStroke);
     }
+    if (drag?.kind === 'node' && drag.moved && dragPos && dragPos.id === drag.nodeId) {
+      const node = nodes.find((n) => n.id === drag.nodeId);
+      if (node) props.onUpdateNode({ ...node, x: dragPos.x, y: dragPos.y });
+    }
+    setDragPos(null);
     setDraftStroke([]);
     dragRef.current = null;
     pinchRef.current = null;
@@ -245,26 +296,31 @@ export default function MapCanvas(props: Props) {
       if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId) {
         props.onDeleteNode(selectedId);
         setSelectedId(null);
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedEdgeId) {
+        props.onDeleteEdge(selectedEdgeId);
+        setSelectedEdgeId(null);
       } else if (e.key === 'Escape') {
         setSelectedId(null);
+        setSelectedEdgeId(null);
         setConnectFrom(null);
         setMode('move');
+        setRecall(false);
       } else if (e.key === '+' || e.key === '=') zoomBy(1.15);
       else if (e.key === '-') zoomBy(0.87);
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedId, view]);
+  }, [selectedId, selectedEdgeId, view]);
 
   const groups = useMemo(() => {
     const byGroup = new Map<string, NodeDoc[]>();
-    for (const n of nodes) {
+    for (const n of effectiveNodes) {
       if (!n.group) continue;
       byGroup.set(n.group, [...(byGroup.get(n.group) ?? []), n]);
     }
     return [...byGroup.entries()].filter(([, members]) => members.length > 1);
-  }, [nodes]);
+  }, [effectiveNodes]);
 
   const addNodeAtCenter = () => {
     const rect = svgRef.current?.getBoundingClientRect();
@@ -275,53 +331,82 @@ export default function MapCanvas(props: Props) {
     props.onAddNode(p.x, p.y);
   };
 
+  const hint =
+    mode === 'connect'
+      ? connectFrom
+        ? 'Tap the node to connect to'
+        : 'Tap the first node, then the second'
+      : mode === 'sketch'
+        ? 'Draw on the map'
+        : recall
+          ? 'Say each label from memory, then tap to check'
+          : nodes.length === 0
+            ? 'Double-tap anywhere to add your first node'
+            : null;
+
   return (
-    <div className="canvas-wrap">
+    <div
+      className="canvas-wrap"
+      style={{
+        backgroundPosition: `${view.tx}px ${view.ty}px`,
+        backgroundSize: `${24 * view.k}px ${24 * view.k}px`,
+      }}
+    >
       <div className="canvas-toolbar" role="toolbar" aria-label="Map tools">
-        <button type="button" onClick={addNodeAtCenter}>＋ Node</button>
+        <button type="button" className="tool-btn primary-tool" onClick={addNodeAtCenter}>
+          <PlusIcon size={15} /> Node
+        </button>
+        <span className="toolbar-sep" />
         <button
           type="button"
-          className={mode === 'connect' ? 'active' : ''}
+          className={mode === 'connect' ? 'tool-btn active' : 'tool-btn'}
           onClick={() => { setMode(mode === 'connect' ? 'move' : 'connect'); setConnectFrom(null); }}
           aria-pressed={mode === 'connect'}
+          title="Connect two nodes"
         >
-          Connect
+          <LinkIcon size={15} /> <span className="tool-label">Connect</span>
         </button>
         <button
           type="button"
-          className={mode === 'sketch' ? 'active' : ''}
+          className={mode === 'sketch' ? 'tool-btn active' : 'tool-btn'}
           onClick={() => setMode(mode === 'sketch' ? 'move' : 'sketch')}
           aria-pressed={mode === 'sketch'}
+          title="Sketch on the map"
         >
-          Sketch
+          <PenIcon size={15} /> <span className="tool-label">Sketch</span>
         </button>
         <button
           type="button"
-          className={recall ? 'active' : ''}
+          className={recall ? 'tool-btn active' : 'tool-btn'}
           onClick={() => { setRecall(!recall); setRevealed(new Set()); }}
           aria-pressed={recall}
           title="Hide labels and recall them from memory"
         >
-          Recall
+          <EyeIcon size={15} /> <span className="tool-label">Recall</span>
         </button>
-        <span className="toolbar-sep" />
-        <button type="button" onClick={() => zoomBy(1.2)} aria-label="Zoom in">＋</button>
-        <button type="button" onClick={() => zoomBy(0.83)} aria-label="Zoom out">－</button>
-        <button type="button" onClick={fit}>Fit</button>
         {strokes.length > 0 && (
-          <button type="button" onClick={props.onClearStrokes}>Clear sketch</button>
+          <button type="button" className="tool-btn" onClick={props.onClearStrokes} title="Clear sketch">
+            <TrashIcon size={15} /> <span className="tool-label">Sketch</span>
+          </button>
         )}
       </div>
 
-      {mode === 'connect' && (
-        <p className="canvas-hint">
-          {connectFrom ? 'Now tap the node to connect to.' : 'Tap the first node, then the second.'}
-        </p>
-      )}
-      {recall && <p className="canvas-hint">Recall mode: say each label from memory, then tap to check.</p>}
-      {nodes.length === 0 && (
-        <p className="canvas-hint">Double-tap / double-click anywhere to add your first node, or use ＋ Node.</p>
-      )}
+      <div className="zoom-controls" role="group" aria-label="Zoom">
+        <button type="button" onClick={() => zoomBy(1.2)} aria-label="Zoom in">
+          <PlusIcon size={15} />
+        </button>
+        <button type="button" className="zoom-level" onClick={fit} title="Fit map to screen">
+          {Math.round(view.k * 100)}%
+        </button>
+        <button type="button" onClick={() => zoomBy(0.83)} aria-label="Zoom out">
+          <MinusIcon size={15} />
+        </button>
+        <button type="button" onClick={fit} aria-label="Fit map to screen">
+          <FitIcon size={15} />
+        </button>
+      </div>
+
+      {hint && <p className="canvas-hint">{hint}</p>}
 
       <svg
         ref={svgRef}
@@ -339,11 +424,7 @@ export default function MapCanvas(props: Props) {
           <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
             <path d="M 0 0 L 10 5 L 0 10 z" className="edge-arrow" />
           </marker>
-          <pattern id="dots" width="28" height="28" patternUnits="userSpaceOnUse">
-            <circle cx="1.5" cy="1.5" r="1.5" className="canvas-dot" />
-          </pattern>
         </defs>
-        <rect x={-10000} y={-10000} width={20000} height={20000} fill="url(#dots)" />
         <g transform={`translate(${view.tx} ${view.ty}) scale(${view.k})`}>
           {groups.map(([name, members]) => {
             const minX = Math.min(...members.map((n) => n.x)) - NODE_W / 2 - 22;
@@ -414,7 +495,7 @@ export default function MapCanvas(props: Props) {
             );
           })}
 
-          {nodes.map((node) => {
+          {effectiveNodes.map((node) => {
             const h = nodeH(node.label);
             const hidden = recall && !revealed.has(node.id);
             const lines = wrapLabel(node.label || 'Untitled');
@@ -434,15 +515,18 @@ export default function MapCanvas(props: Props) {
                   if (e.key === 'Enter') setSelectedId(node.id);
                 }}
               >
-                <rect width={NODE_W} height={h} rx={16} className="node-box" style={{ stroke: node.color }} />
-                <rect width={8} height={h} rx={4} fill={node.color} />
+                {selectedId === node.id && (
+                  <rect x={-3.5} y={-3.5} width={NODE_W + 7} height={h + 7} rx={17} className="node-ring" />
+                )}
+                <rect width={NODE_W} height={h} rx={14} className="node-box" />
+                <circle cx={16} cy={h / 2} r={4} fill={node.color} />
                 {hidden ? (
                   <text x={NODE_W / 2} y={h / 2 + 6} textAnchor="middle" className="node-hidden">?</text>
                 ) : (
                   lines.map((line, i) => (
                     <text
                       key={i}
-                      x={NODE_W / 2 + 4}
+                      x={NODE_W / 2 + 8}
                       y={h / 2 + (i - (lines.length - 1) / 2) * 18 + 6}
                       textAnchor="middle"
                       className="node-label"
@@ -461,21 +545,28 @@ export default function MapCanvas(props: Props) {
       </svg>
 
       {selectedEdgeId && (
-        <div className="node-panel">
-          <span>Connection selected</span>
+        <div className="inspector edge-inspector">
+          <span className="inspector-title">Connection</span>
           <button
             type="button"
-            className="danger"
+            className="text-btn danger-text"
             onClick={() => { props.onDeleteEdge(selectedEdgeId); setSelectedEdgeId(null); }}
           >
-            Delete connection
+            Delete
           </button>
-          <button type="button" onClick={() => setSelectedEdgeId(null)}>Close</button>
+          <button
+            type="button"
+            className="icon-btn subtle"
+            onClick={() => setSelectedEdgeId(null)}
+            aria-label="Close"
+          >
+            <XIcon size={15} />
+          </button>
         </div>
       )}
 
       {selected && (
-        <div className="node-panel" aria-label="Selected node editor">
+        <div className="inspector" aria-label="Selected node editor">
           <input
             aria-label="Node label"
             value={selected.label}
@@ -502,14 +593,24 @@ export default function MapCanvas(props: Props) {
             ))}
           </div>
           <div className="panel-actions">
-            <button type="button" onClick={() => props.onOpenNote(selected)}>Note</button>
-            <button type="button" onClick={() => props.onMakeCard(selected)}>＋ Card</button>
+            <button type="button" className="text-btn" onClick={() => props.onOpenNote(selected)}>Note</button>
+            <button type="button" className="text-btn" onClick={() => props.onMakeCard(selected)}>＋ Card</button>
             <button
               type="button"
-              className="danger"
+              className="icon-btn subtle danger-hover"
               onClick={() => { props.onDeleteNode(selected.id); setSelectedId(null); }}
+              aria-label="Delete node"
+              title="Delete node"
             >
-              Delete
+              <TrashIcon size={16} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn subtle"
+              onClick={() => setSelectedId(null)}
+              aria-label="Close editor"
+            >
+              <XIcon size={15} />
             </button>
           </div>
         </div>

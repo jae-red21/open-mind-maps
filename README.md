@@ -27,10 +27,11 @@ first load, and can be exported any time.
   (`{{c1::answer}}`, Anki syntax) with SM-2 spaced repetition
   (Again / Hard / Good / Easy, with interval previews). New cards are due
   immediately.
-- **Dashboard** — cards due, reviews today, streak, mastered and difficult
-  cards, focus minutes. All computed from your real data.
+- **Calm home** — today's due reviews first, then your recent maps and
+  notes. Stats stay a quiet one-liner, computed from your real data.
 - **Focus timer** — pomodoro sessions (15/25/50 min + breaks) with a log.
-- **Global search** across maps, nodes, notes and cards.
+- **Command palette** (⌘K / Ctrl+K) — search maps, nodes, notes and cards,
+  or run actions (new map, review, export…) without touching the mouse.
 - **Import / export** — full JSON backup & restore, plus Anki-compatible
   TSV/CSV card import (paste or file) and export.
 - **Offline & installable** — a PWA: add it to your home screen and use it

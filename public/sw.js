@@ -1,7 +1,7 @@
 /* Open Mind Maps service worker: offline after first load.
    Strategy: navigations are network-first with cache fallback (so updates
    arrive), static assets are cache-first (Vite hashes their filenames). */
-const CACHE = 'open-mind-maps-v1';
+const CACHE = 'open-mind-maps-v2';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

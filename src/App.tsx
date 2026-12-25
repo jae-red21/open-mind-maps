@@ -15,6 +15,11 @@ import {
 import { backlinks, bodySegments, findNoteByTitle } from './lib/links';
 import { demoData } from './lib/demo';
 import MapCanvas from './components/MapCanvas';
+import {
+  BackIcon, CheckIcon, DataIcon, DownloadIcon, FocusIcon, HomeIcon, MapIcon,
+  MoonIcon, MoreIcon, NoteIcon, PlusIcon, ReviewIcon, SearchIcon, SunIcon,
+  TrashIcon, XIcon,
+} from './components/icons';
 
 type View = 'dashboard' | 'maps' | 'notes' | 'review' | 'focus' | 'data';
 type TableName = keyof AppData;
@@ -49,15 +54,30 @@ function dueLabel(card: CardDoc, now: number): string {
 
 function Logo() {
   return (
-    <svg width="30" height="30" viewBox="0 0 48 48" aria-hidden="true" className="logo">
-      <circle cx="24" cy="24" r="7" fill="#0f766e" />
-      <circle cx="8" cy="10" r="5" fill="#7c3aed" />
-      <circle cx="40" cy="10" r="5" fill="#db2777" />
-      <circle cx="9" cy="39" r="5" fill="#d97706" />
-      <circle cx="40" cy="38" r="5" fill="#2563eb" />
-      <path d="M12 14 L19 20 M36 14 L29 20 M13 35 L19 28 M36 34 L29 28" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" opacity="0.55" />
+    <svg width="26" height="26" viewBox="0 0 48 48" aria-hidden="true" className="logo">
+      <path d="M12 14 L19 20 M36 14 L29 20 M13 35 L19 28 M36 34 L29 28" stroke="currentColor" strokeWidth="2" strokeLinecap="round" opacity="0.35" />
+      <circle cx="24" cy="24" r="7" fill="var(--accent)" />
+      <circle cx="8" cy="10" r="4.5" fill="currentColor" opacity="0.45" />
+      <circle cx="40" cy="10" r="4.5" fill="currentColor" opacity="0.45" />
+      <circle cx="9" cy="39" r="4.5" fill="currentColor" opacity="0.45" />
+      <circle cx="40" cy="38" r="4.5" fill="currentColor" opacity="0.45" />
     </svg>
   );
+}
+
+interface ConfirmRequest {
+  title: string;
+  body: string;
+  confirmLabel: string;
+  onConfirm: () => void | Promise<void>;
+}
+
+interface PaletteItem {
+  id: string;
+  group: string;
+  label: string;
+  hint?: string;
+  action: () => void;
 }
 
 export default function App() {
@@ -73,14 +93,20 @@ export default function App() {
       ? 'dark'
       : 'light',
   );
-  const [search, setSearch] = useState('');
-  const searchRef = useRef<HTMLInputElement>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null);
+  const [focusNode, setFocusNode] = useState<{ id: string; nonce: number } | null>(null);
   const [cardDraft, setCardDraft] = useState<CardDraft | null>(null);
   const [now, setNow] = useState(Date.now());
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     localStorage.setItem('omm-theme', theme);
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute('content', theme === 'dark' ? '#131613' : '#faf8f4');
   }, [theme]);
 
   useEffect(() => {
@@ -116,9 +142,17 @@ export default function App() {
       const target = e.target as HTMLElement;
       const typing =
         target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable;
-      if (e.key === '/' && !typing) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        searchRef.current?.focus();
+        setPaletteOpen((o) => !o);
+      } else if (e.key === '/' && !typing) {
+        e.preventDefault();
+        setPaletteOpen(true);
+      } else if (e.key === '?' && !typing) {
+        e.preventDefault();
+        setShortcutsOpen(true);
+      } else if (e.key === 'Escape') {
+        setMoreOpen(false);
       }
     };
     window.addEventListener('keydown', handler);
@@ -133,7 +167,12 @@ export default function App() {
       const next = idx === -1 ? [...rows, record] : rows.map((r) => (r.id === record.id ? record : r));
       return { ...d, [table]: next };
     });
-    void (db[table] as unknown as { put: (r: T) => Promise<unknown> }).put(record);
+    (db[table] as unknown as { put: (r: T) => Promise<unknown> })
+      .put(record)
+      .catch((err) => {
+        console.error(err);
+        setToast('Could not save to local storage — export a backup from Data.');
+      });
   }, []);
 
   const remove = useCallback((table: TableName, id: string) => {
@@ -141,7 +180,12 @@ export default function App() {
       ...d,
       [table]: (d[table] as { id: string }[]).filter((r) => r.id !== id),
     }));
-    void (db[table] as unknown as { delete: (id: string) => Promise<unknown> }).delete(id);
+    (db[table] as unknown as { delete: (id: string) => Promise<unknown> })
+      .delete(id)
+      .catch((err) => {
+        console.error(err);
+        setToast('Could not save to local storage — export a backup from Data.');
+      });
   }, []);
 
   const mergeData = useCallback(async (incoming: AppData) => {
@@ -163,6 +207,9 @@ export default function App() {
 
   /* ---------- derived ---------- */
   const due = useMemo(() => dueCards(data.cards, now), [data.cards, now]);
+  useEffect(() => {
+    document.title = due.length > 0 ? `(${due.length}) Open Mind Maps` : 'Open Mind Maps';
+  }, [due.length]);
   const selectedMap = data.maps.find((m) => m.id === selectedMapId) ?? data.maps[0];
   const selectedNote = data.notes.find((n) => n.id === selectedNoteId);
 
@@ -213,7 +260,11 @@ export default function App() {
   );
 
   const deleteMap = (map: MapDoc) => {
-    if (!confirm(`Delete map “${map.title}”? Its nodes and sketch go too. Notes and cards are kept.`)) return;
+    setConfirmRequest({
+      title: `Delete “${map.title}”?`,
+      body: 'Its nodes and sketch go too. Notes and cards are kept.',
+      confirmLabel: 'Delete map',
+      onConfirm: () => {
     data.nodes.filter((n) => n.mapId === map.id).forEach((n) => remove('nodes', n.id));
     data.edges.filter((e) => e.mapId === map.id).forEach((e) => remove('edges', e.id));
     data.strokes.filter((s) => s.mapId === map.id).forEach((s) => remove('strokes', s.id));
@@ -226,6 +277,8 @@ export default function App() {
     remove('maps', map.id);
     setSelectedMapId(data.maps.find((m) => m.id !== map.id)?.id ?? null);
     setToast('Map deleted.');
+      },
+    });
   };
 
   const deleteNode = (id: string) => {
@@ -236,6 +289,17 @@ export default function App() {
     data.cards.filter((c) => c.nodeId === id).forEach((c) => put('cards', { ...c, nodeId: undefined }));
     remove('nodes', id);
   };
+
+  // Keep "recent maps" honest without writing the map row on every keystroke.
+  const touchMap = useCallback(
+    (mapId: string) => {
+      const map = data.maps.find((m) => m.id === mapId);
+      if (map && Date.now() - map.updatedAt > 5000) {
+        put('maps', { ...map, updatedAt: Date.now() });
+      }
+    },
+    [data.maps, put],
+  );
 
   const openNoteForNode = (node: NodeDoc) => {
     const existing = data.notes.find((n) => n.nodeId === node.id);
@@ -317,67 +381,137 @@ export default function App() {
     setNow(ts);
   };
 
-  /* ---------- search ---------- */
-  const searchResults = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (q.length < 2) return [];
-    const results: { kind: string; label: string; action: () => void }[] = [];
-    data.maps
-      .filter((m) => m.title.toLowerCase().includes(q))
-      .slice(0, 4)
-      .forEach((m) =>
-        results.push({
-          kind: 'Map',
-          label: m.title,
-          action: () => { setSelectedMapId(m.id); setView('maps'); },
-        }),
-      );
-    data.nodes
-      .filter((n) => n.label.toLowerCase().includes(q))
-      .slice(0, 5)
-      .forEach((n) =>
-        results.push({
-          kind: 'Node',
-          label: n.label,
-          action: () => { setSelectedMapId(n.mapId); setView('maps'); },
-        }),
-      );
-    data.notes
-      .filter(
-        (n) =>
-          n.title.toLowerCase().includes(q) ||
-          n.body.toLowerCase().includes(q) ||
-          n.tags.some((t) => t.toLowerCase().includes(q)),
-      )
-      .slice(0, 5)
-      .forEach((n) =>
-        results.push({
-          kind: 'Note',
-          label: n.title,
-          action: () => { setSelectedNoteId(n.id); setView('notes'); },
-        }),
-      );
-    data.cards
-      .filter((c) => c.front.toLowerCase().includes(q) || c.back.toLowerCase().includes(q))
-      .slice(0, 4)
-      .forEach((c) =>
-        results.push({
-          kind: 'Card',
-          label: c.front.replace(/\{\{c\d+::(.*?)(::.*?)?\}\}/g, '$1').slice(0, 70),
-          action: () => setView('review'),
-        }),
-      );
-    return results;
-  }, [search, data]);
+  /* ---------- helpers for palette / dashboard ---------- */
+  const createNote = useCallback(
+    (title = 'Untitled note') => {
+      const ts = Date.now();
+      const note: NoteDoc = { id: uid(), title, body: '', tags: [], createdAt: ts, updatedAt: ts };
+      put('notes', note);
+      setSelectedNoteId(note.id);
+      setView('notes');
+      return note;
+    },
+    [put],
+  );
 
-  const navItems: { id: View; label: string; icon: string; badge?: number }[] = [
-    { id: 'dashboard', label: 'Home', icon: '⌂' },
-    { id: 'maps', label: 'Maps', icon: '◉' },
-    { id: 'notes', label: 'Notes', icon: '✎' },
-    { id: 'review', label: 'Review', icon: '↻', badge: due.length },
-    { id: 'focus', label: 'Focus', icon: '◷' },
-    { id: 'data', label: 'Data', icon: '⇅' },
+  const exportBackup = useCallback(() => {
+    const stamp = new Date().toISOString().slice(0, 10);
+    download(`open-mind-maps-backup-${stamp}.json`, JSON.stringify(makeBackup(data), null, 2));
+    setToast('Backup downloaded.');
+  }, [data]);
+
+  const getPaletteItems = useCallback(
+    (query: string): PaletteItem[] => {
+      const q = query.trim().toLowerCase();
+      const match = (label: string, keywords = '') =>
+        !q || label.toLowerCase().includes(q) || keywords.toLowerCase().includes(q);
+      const items: PaletteItem[] = [];
+      const actions: PaletteItem[] = [
+        { id: 'a-map', group: 'Create', label: 'New map', hint: 'mind map', action: () => createMap() },
+        { id: 'a-note', group: 'Create', label: 'New note', action: () => createNote() },
+        { id: 'a-card', group: 'Create', label: 'New flashcard', hint: 'due immediately', action: () => setCardDraft({ front: '', back: '', tags: '' }) },
+        {
+          id: 'a-review', group: 'Go', label: 'Review due cards',
+          hint: due.length ? `${due.length} due` : 'all caught up',
+          action: () => setView('review'),
+        },
+        { id: 'a-focus', group: 'Go', label: 'Focus timer', hint: 'pomodoro', action: () => setView('focus') },
+        { id: 'a-data', group: 'Go', label: 'Data & backups', hint: 'import export settings', action: () => setView('data') },
+        {
+          id: 'a-theme', group: 'App', label: `Switch to ${theme === 'light' ? 'dark' : 'light'} theme`,
+          action: () => setTheme(theme === 'light' ? 'dark' : 'light'),
+        },
+        { id: 'a-export', group: 'App', label: 'Export backup', hint: 'JSON download', action: exportBackup },
+        { id: 'a-demo', group: 'App', label: 'Load demo map', action: () => void loadDemo() },
+        { id: 'a-keys', group: 'App', label: 'Keyboard shortcuts', hint: '?', action: () => setShortcutsOpen(true) },
+      ];
+      items.push(...actions.filter((a) => match(a.label, a.hint)));
+      if (!q) {
+        [...data.maps]
+          .sort((a, b) => b.updatedAt - a.updatedAt)
+          .slice(0, 4)
+          .forEach((m) =>
+            items.push({
+              id: `m-${m.id}`, group: 'Recent maps', label: m.title,
+              action: () => { setSelectedMapId(m.id); setView('maps'); },
+            }),
+          );
+        [...data.notes]
+          .sort((a, b) => b.updatedAt - a.updatedAt)
+          .slice(0, 4)
+          .forEach((n) =>
+            items.push({
+              id: `n-${n.id}`, group: 'Recent notes', label: n.title,
+              action: () => { setSelectedNoteId(n.id); setView('notes'); },
+            }),
+          );
+        return items;
+      }
+      data.maps
+        .filter((m) => m.title.toLowerCase().includes(q))
+        .slice(0, 4)
+        .forEach((m) =>
+          items.push({
+            id: `m-${m.id}`, group: 'Maps', label: m.title,
+            action: () => { setSelectedMapId(m.id); setView('maps'); },
+          }),
+        );
+      data.nodes
+        .filter((n) => n.label.toLowerCase().includes(q))
+        .slice(0, 5)
+        .forEach((n) =>
+          items.push({
+            id: `node-${n.id}`, group: 'Nodes', label: n.label,
+            hint: data.maps.find((m) => m.id === n.mapId)?.title,
+            action: () => {
+              setSelectedMapId(n.mapId);
+              setFocusNode({ id: n.id, nonce: Date.now() });
+              setView('maps');
+            },
+          }),
+        );
+      data.notes
+        .filter(
+          (n) =>
+            n.title.toLowerCase().includes(q) ||
+            n.body.toLowerCase().includes(q) ||
+            n.tags.some((t) => t.toLowerCase().includes(q)),
+        )
+        .slice(0, 5)
+        .forEach((n) =>
+          items.push({
+            id: `n-${n.id}`, group: 'Notes', label: n.title,
+            hint: n.tags.map((t) => '#' + t).join(' ') || undefined,
+            action: () => { setSelectedNoteId(n.id); setView('notes'); },
+          }),
+        );
+      data.cards
+        .filter((c) => c.front.toLowerCase().includes(q) || c.back.toLowerCase().includes(q))
+        .slice(0, 4)
+        .forEach((c) =>
+          items.push({
+            id: `c-${c.id}`, group: 'Cards',
+            label: c.front.replace(/\{\{c\d+::(.*?)(::.*?)?\}\}/g, '$1').slice(0, 70),
+            action: () => setView('review'),
+          }),
+        );
+      return items;
+    },
+    [data, due.length, theme, createMap, createNote, exportBackup],
+  );
+
+  const navItems: { id: View; label: string; icon: React.ReactNode; badge?: number }[] = [
+    { id: 'dashboard', label: 'Home', icon: <HomeIcon /> },
+    { id: 'maps', label: 'Maps', icon: <MapIcon /> },
+    { id: 'notes', label: 'Notes', icon: <NoteIcon /> },
+    { id: 'review', label: 'Review', icon: <ReviewIcon />, badge: due.length },
+    { id: 'focus', label: 'Focus', icon: <FocusIcon /> },
+    { id: 'data', label: 'Data', icon: <DataIcon /> },
   ];
+  const goView = (v: View) => {
+    setView(v);
+    setMoreOpen(false);
+  };
 
   if (!loaded) {
     return (
@@ -390,69 +524,120 @@ export default function App() {
 
   return (
     <div className="app">
-      <header className="topbar">
-        <button type="button" className="brand" onClick={() => setView('dashboard')} aria-label="Open Mind Maps home">
+      {/* Desktop: slim rail. Mobile: top bar + bottom nav (CSS switches). */}
+      <aside className="rail">
+        <button type="button" className="brand" onClick={() => goView('dashboard')} aria-label="Open Mind Maps home">
           <Logo />
           <span>Open Mind Maps</span>
         </button>
-        <div className="search-box">
-          <input
-            ref={searchRef}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search maps, notes, cards…  ( / )"
-            aria-label="Search everything"
-          />
-          {search.trim().length >= 2 && (
-            <ul className="search-results">
-              {searchResults.length === 0 && <li className="muted">No matches.</li>}
-              {searchResults.map((r, i) => (
-                <li key={i}>
-                  <button
-                    type="button"
-                    onClick={() => { r.action(); setSearch(''); }}
-                  >
-                    <span className="kind">{r.kind}</span> {r.label}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
+        <button type="button" className="search-trigger" onClick={() => setPaletteOpen(true)}>
+          <SearchIcon size={16} />
+          <span>Search or jump to…</span>
+          <kbd>⌘K</kbd>
+        </button>
+        <nav className="rail-nav" aria-label="Main">
+          {navItems.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={view === item.id ? 'nav-btn active' : 'nav-btn'}
+              onClick={() => goView(item.id)}
+              aria-current={view === item.id ? 'page' : undefined}
+            >
+              {item.icon}
+              <span>{item.label}</span>
+              {!!item.badge && <span className="badge">{item.badge}</span>}
+            </button>
+          ))}
+        </nav>
+        <div className="rail-foot">
+          <button type="button" className="rail-foot-btn" onClick={() => setShortcutsOpen(true)}>
+            <span className="kbd-key">?</span> Shortcuts
+          </button>
+          <button
+            type="button"
+            className="rail-foot-btn"
+            onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
+            aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
+          >
+            {theme === 'light' ? <MoonIcon size={16} /> : <SunIcon size={16} />}
+            {theme === 'light' ? 'Dark' : 'Light'}
+          </button>
         </div>
-        <button
-          type="button"
-          className="due-pill"
-          onClick={() => setView('review')}
-          aria-label={`${due.length} cards due. Go to review.`}
-        >
-          {due.length} due
+      </aside>
+
+      <header className="mobile-topbar">
+        <button type="button" className="brand" onClick={() => goView('dashboard')} aria-label="Open Mind Maps home">
+          <Logo />
+          <span>Open Mind Maps</span>
         </button>
-        <button
-          type="button"
-          className="icon-btn"
-          onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
-          aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
-        >
-          {theme === 'light' ? '☾' : '☀'}
-        </button>
+        <div className="mobile-top-actions">
+          {due.length > 0 && (
+            <button
+              type="button"
+              className="due-pill"
+              onClick={() => goView('review')}
+              aria-label={`${due.length} cards due. Go to review.`}
+            >
+              {due.length} due
+            </button>
+          )}
+          <button type="button" className="icon-btn" onClick={() => setPaletteOpen(true)} aria-label="Search and commands">
+            <SearchIcon />
+          </button>
+        </div>
       </header>
 
-      <nav className="main-nav" aria-label="Main">
-        {navItems.map((item) => (
+      <nav className="mobile-nav" aria-label="Main">
+        {navItems.slice(0, 4).map((item) => (
           <button
             key={item.id}
             type="button"
             className={view === item.id ? 'nav-btn active' : 'nav-btn'}
-            onClick={() => setView(item.id)}
+            onClick={() => goView(item.id)}
             aria-current={view === item.id ? 'page' : undefined}
           >
-            <span aria-hidden="true">{item.icon}</span> {item.label}
-            {!!item.badge && <span className="badge">{item.badge}</span>}
+            <span className="nav-icon">
+              {item.icon}
+              {!!item.badge && <span className="badge dot-badge">{item.badge}</span>}
+            </span>
+            <span>{item.label}</span>
           </button>
         ))}
+        <button
+          type="button"
+          className={view === 'focus' || view === 'data' || moreOpen ? 'nav-btn active' : 'nav-btn'}
+          onClick={() => setMoreOpen((o) => !o)}
+          aria-expanded={moreOpen}
+          aria-haspopup="menu"
+        >
+          <span className="nav-icon"><MoreIcon /></span>
+          <span>More</span>
+        </button>
       </nav>
+      {moreOpen && (
+        <div className="more-sheet" role="menu" aria-label="More">
+          <button type="button" role="menuitem" onClick={() => goView('focus')}>
+            <FocusIcon size={17} /> Focus timer
+          </button>
+          <button type="button" role="menuitem" onClick={() => goView('data')}>
+            <DataIcon size={17} /> Data & backups
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => { setTheme(theme === 'light' ? 'dark' : 'light'); setMoreOpen(false); }}
+          >
+            {theme === 'light' ? <MoonIcon size={17} /> : <SunIcon size={17} />}
+            {theme === 'light' ? 'Dark theme' : 'Light theme'}
+          </button>
+          <button type="button" role="menuitem" onClick={() => { setShortcutsOpen(true); setMoreOpen(false); }}>
+            <span className="kbd-key">?</span> Keyboard shortcuts
+          </button>
+        </div>
+      )}
 
-      <main className="content">
+      <main className={view === 'maps' ? 'content wide' : 'content'}>
         {loadError && <p className="alert" role="alert">{loadError}</p>}
         {view === 'dashboard' && (
           <Dashboard
@@ -465,14 +650,9 @@ export default function App() {
             onOpenMap={(id) => { setSelectedMapId(id); setView('maps'); }}
             onReview={() => setView('review')}
             onFocus={() => setView('focus')}
-            onNewNote={() => {
-              const ts = Date.now();
-              const note: NoteDoc = { id: uid(), title: 'Untitled note', body: '', tags: [], createdAt: ts, updatedAt: ts };
-              put('notes', note);
-              setSelectedNoteId(note.id);
-              setView('notes');
-            }}
+            onNewNote={() => createNote()}
             onNewCard={() => setCardDraft({ front: '', back: '', tags: '' })}
+            onOpenNote={(id) => { setSelectedNoteId(id); setView('notes'); }}
           />
         )}
 
@@ -481,13 +661,12 @@ export default function App() {
             <div className="maps-sidebar">
               <div className="row-between">
                 <h2>Maps</h2>
-                <button type="button" className="primary small" onClick={() => createMap()}>＋ New</button>
+                <button type="button" className="icon-btn subtle" onClick={() => createMap()} aria-label="New map"><PlusIcon size={17} /></button>
               </div>
               {data.maps.length === 0 && (
-                <div className="empty-box">
+                <div className="quiet-empty">
                   <p>No maps yet.</p>
-                  <button type="button" className="primary" onClick={() => createMap()}>Create your first map</button>
-                  <button type="button" onClick={loadDemo}>or load the demo map</button>
+                  <button type="button" className="text-btn" onClick={loadDemo}>Load the demo map</button>
                 </div>
               )}
               <ul className="map-list">
@@ -520,12 +699,19 @@ export default function App() {
                         put('maps', { ...selectedMap, title: e.target.value, updatedAt: Date.now() })
                       }
                     />
-                    <button type="button" className="danger ghost" onClick={() => deleteMap(selectedMap)}>
-                      Delete map
+                    <button
+                      type="button"
+                      className="icon-btn subtle danger-hover"
+                      onClick={() => deleteMap(selectedMap)}
+                      aria-label="Delete map"
+                      title="Delete map"
+                    >
+                      <TrashIcon size={17} />
                     </button>
                   </div>
                   <MapCanvas
                     key={selectedMap.id}
+                    focusNode={focusNode}
                     nodes={data.nodes.filter((n) => n.mapId === selectedMap.id)}
                     edges={data.edges.filter((e) => e.mapId === selectedMap.id)}
                     strokes={data.strokes.filter((s) => s.mapId === selectedMap.id)}
@@ -540,8 +726,9 @@ export default function App() {
                         createdAt: Date.now(),
                       };
                       put('nodes', node);
+                      touchMap(selectedMap.id);
                     }}
-                    onUpdateNode={(node) => put('nodes', node)}
+                    onUpdateNode={(node) => { put('nodes', node); touchMap(node.mapId); }}
                     onDeleteNode={deleteNode}
                     onAddEdge={(from, to) => {
                       const exists = data.edges.some(
@@ -549,6 +736,7 @@ export default function App() {
                       );
                       if (!exists) {
                         put('edges', { id: uid(), mapId: selectedMap.id, from, to });
+                        touchMap(selectedMap.id);
                       }
                     }}
                     onDeleteEdge={(id) => remove('edges', id)}
@@ -579,11 +767,12 @@ export default function App() {
                   />
                 </>
               ) : (
-                <div className="empty-box big">
-                  <h2>Your first map is one click away</h2>
-                  <p>Maps are where ideas become visible: nodes, connections, color, groups.</p>
-                  <button type="button" className="primary" onClick={() => createMap()}>Create a map</button>
-                  <button type="button" onClick={loadDemo}>Load the demo map</button>
+                <div className="quiet-empty center">
+                  <p>Nothing here yet — a map is where an idea becomes visible.</p>
+                  <div className="row-gap center">
+                    <button type="button" className="primary" onClick={() => createMap()}>Create a map</button>
+                    <button type="button" className="text-btn" onClick={loadDemo}>Load the demo</button>
+                  </div>
                 </div>
               )}
             </div>
@@ -596,14 +785,20 @@ export default function App() {
             selectedNote={selectedNote}
             onSelect={setSelectedNoteId}
             onPutNote={(note) => put('notes', note)}
-            onDeleteNote={(note) => {
-              if (!confirm(`Delete note “${note.title}”?`)) return;
-              data.cards
-                .filter((c) => c.noteId === note.id)
-                .forEach((c) => put('cards', { ...c, noteId: undefined }));
-              remove('notes', note.id);
-              setSelectedNoteId(data.notes.find((n) => n.id !== note.id)?.id ?? null);
-            }}
+            onDeleteNote={(note) =>
+              setConfirmRequest({
+                title: `Delete “${note.title}”?`,
+                body: 'Cards made from it are kept, unlinked.',
+                confirmLabel: 'Delete note',
+                onConfirm: () => {
+                  data.cards
+                    .filter((c) => c.noteId === note.id)
+                    .forEach((c) => put('cards', { ...c, noteId: undefined }));
+                  remove('notes', note.id);
+                  setSelectedNoteId(data.notes.find((n) => n.id !== note.id)?.id ?? null);
+                },
+              })
+            }
             onCreateNote={(title = 'Untitled note') => {
               const ts = Date.now();
               const note: NoteDoc = { id: uid(), title, body: '', tags: [], createdAt: ts, updatedAt: ts };
@@ -624,8 +819,9 @@ export default function App() {
           />
         )}
 
-        {view === 'review' && (
+        <div hidden={view !== 'review'}>
           <ReviewView
+            active={view === 'review'}
             data={data}
             now={now}
             onGrade={gradeCard}
@@ -633,15 +829,21 @@ export default function App() {
             onEditCard={(card) =>
               setCardDraft({ id: card.id, front: card.front, back: card.back, tags: card.tags.join(' ') })
             }
-            onDeleteCard={(card) => {
-              if (!confirm('Delete this card and its review history?')) return;
-              data.reviews.filter((r) => r.cardId === card.id).forEach((r) => remove('reviews', r.id));
-              remove('cards', card.id);
-            }}
+            onDeleteCard={(card) =>
+              setConfirmRequest({
+                title: 'Delete this card?',
+                body: 'Its review history goes too.',
+                confirmLabel: 'Delete card',
+                onConfirm: () => {
+                  data.reviews.filter((r) => r.cardId === card.id).forEach((r) => remove('reviews', r.id));
+                  remove('cards', card.id);
+                },
+              })
+            }
           />
-        )}
+        </div>
 
-        {view === 'focus' && (
+        <div hidden={view !== 'focus'}>
           <FocusView
             data={data}
             now={now}
@@ -655,7 +857,7 @@ export default function App() {
               })
             }
           />
-        )}
+        </div>
 
         {view === 'data' && (
           <DataView
@@ -670,17 +872,35 @@ export default function App() {
               setSelectedNoteId(incoming.notes[0]?.id ?? null);
             }}
             onToast={setToast}
+            askConfirm={setConfirmRequest}
           />
         )}
       </main>
 
-      <footer className="footer">
-        <span>Free forever · your data stays in this browser · back up from the Data tab</span>
-        <span className="muted">Shortcuts: / search · Delete removes selected node · Esc cancels · +/− zoom</span>
-      </footer>
+
+      {paletteOpen && (
+        <CommandPalette
+          getItems={getPaletteItems}
+          onClose={() => setPaletteOpen(false)}
+        />
+      )}
+      {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
+      {confirmRequest && (
+        <ConfirmDialog
+          request={confirmRequest}
+          onClose={() => setConfirmRequest(null)}
+        />
+      )}
 
       {cardDraft && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label={cardDraft.id ? 'Edit flashcard' : 'New flashcard'}>
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={cardDraft.id ? 'Edit flashcard' : 'New flashcard'}
+          onMouseDown={(e) => { if (e.target === e.currentTarget) setCardDraft(null); }}
+          onKeyDown={(e) => { if (e.key === 'Escape') setCardDraft(null); }}
+        >
           <div className="modal">
             <h2>{cardDraft.id ? 'Edit flashcard' : 'New flashcard'}</h2>
             <label>
@@ -725,7 +945,7 @@ export default function App() {
 
       {toast && (
         <div className="toast" role="status">
-          {toast}
+          <CheckIcon size={15} /> {toast}
         </div>
       )}
     </div>
@@ -742,6 +962,7 @@ function Dashboard(props: {
   onCreateMap: () => void;
   onDemo: () => void;
   onOpenMap: (id: string) => void;
+  onOpenNote: (id: string) => void;
   onReview: () => void;
   onFocus: () => void;
   onNewNote: () => void;
@@ -749,117 +970,127 @@ function Dashboard(props: {
 }) {
   const { data, stats } = props;
   const isEmpty = data.maps.length === 0 && data.notes.length === 0 && data.cards.length === 0;
-  return (
-    <section className="dashboard">
-      <div className="hero">
+  const today = new Date(props.now).toLocaleDateString(undefined, {
+    weekday: 'long', month: 'long', day: 'numeric',
+  });
+
+  if (isEmpty) {
+    return (
+      <section className="home first-run">
+        <Logo />
         <h1>Learn it visually.<br />Remember it for good.</h1>
-        <p>
-          Mind maps, linked notes and spaced-repetition flashcards in one free, private,
-          offline-capable app. No account. No limits. Your data never leaves this browser.
+        <p className="home-sub">
+          Mind maps, linked notes and spaced-repetition flashcards — free, private,
+          and yours. Everything stays in this browser.
         </p>
-        <div className="hero-actions">
-          {props.dueCount > 0 ? (
-            <button type="button" className="primary big" onClick={props.onReview}>
-              Review {props.dueCount} due card{props.dueCount === 1 ? '' : 's'}
-            </button>
-          ) : (
-            <button type="button" className="primary big" onClick={props.onCreateMap}>
-              Create a map
-            </button>
-          )}
-          <button type="button" className="big" onClick={props.onFocus}>Start focus timer</button>
+        <div className="row-gap center">
+          <button type="button" className="primary big" onClick={props.onDemo}>Try the demo map</button>
+          <button type="button" className="big" onClick={props.onCreateMap}>Start your own</button>
         </div>
-      </div>
+        <button type="button" className="text-btn" onClick={props.onNewCard}>
+          or just make a flashcard
+        </button>
+        <p className="home-flow" aria-hidden="true">Create · Connect · Consolidate</p>
+      </section>
+    );
+  }
 
-      <div className="guide" aria-label="How it works">
-        <article>
-          <span className="step">1 · Create</span>
-          <h3>Map the big picture</h3>
-          <p>Brain-dump a topic onto a map. Nodes, connections, colors and groups turn overwhelm into structure.</p>
-        </article>
-        <article>
-          <span className="step">2 · Connect</span>
-          <h3>Link your notes</h3>
-          <p>Write atomic notes and connect them with [[double-bracket links]]. Backlinks show every path back.</p>
-        </article>
-        <article>
-          <span className="step">3 · Consolidate</span>
-          <h3>Review before you forget</h3>
-          <p>Turn nodes and notes into flashcards. Spaced repetition brings each one back just in time.</p>
-        </article>
-      </div>
+  const recent = [
+    ...data.maps.map((m) => ({
+      kind: 'map' as const, id: m.id, title: m.title, at: m.updatedAt,
+      meta: `${data.nodes.filter((n) => n.mapId === m.id).length} nodes`,
+    })),
+    ...data.notes.map((n) => ({
+      kind: 'note' as const, id: n.id, title: n.title, at: n.updatedAt,
+      meta: n.tags.map((t) => '#' + t).join(' '),
+    })),
+  ]
+    .sort((a, b) => b.at - a.at)
+    .slice(0, 6);
 
-      {isEmpty ? (
-        <div className="empty-box big">
-          <h2>Start in ten seconds</h2>
-          <p>Load a small demo (Chinese greetings) to see the whole loop, or begin with your own map.</p>
+  const quietStats = [
+    stats.reviewedToday > 0 ? `${stats.reviewedToday} reviewed today` : null,
+    stats.streak > 1 ? `${stats.streak}-day streak` : null,
+    stats.mastered > 0 ? `${stats.mastered} mastered` : null,
+    stats.focusToday > 0 ? `${stats.focusToday}m focused` : null,
+    `${data.maps.length} map${data.maps.length === 1 ? '' : 's'}`,
+    `${data.notes.length} note${data.notes.length === 1 ? '' : 's'}`,
+    `${data.cards.length} card${data.cards.length === 1 ? '' : 's'}`,
+  ].filter(Boolean);
+
+  return (
+    <section className="home">
+      <p className="home-date">{today}</p>
+      {props.dueCount > 0 ? (
+        <>
+          <h1>
+            {props.dueCount} card{props.dueCount === 1 ? '' : 's'} to review
+          </h1>
+          <p className="home-sub">A few honest minutes now beats re-reading later.</p>
           <div className="row-gap">
-            <button type="button" className="primary" onClick={props.onDemo}>Load demo map</button>
-            <button type="button" onClick={props.onCreateMap}>Create my first map</button>
-            <button type="button" onClick={props.onNewCard}>Just make a flashcard</button>
+            <button type="button" className="primary big" onClick={props.onReview}>Start review</button>
+            <button type="button" className="text-btn" onClick={props.onFocus}>Focus timer instead</button>
           </div>
-        </div>
+        </>
       ) : (
         <>
-          <div className="stat-grid">
-            <div className="stat"><strong>{props.dueCount}</strong><span>cards due</span></div>
-            <div className="stat"><strong>{stats.reviewedToday}</strong><span>reviewed today</span></div>
-            <div className="stat"><strong>{stats.streak}</strong><span>day streak</span></div>
-            <div className="stat"><strong>{stats.mastered}</strong><span>mastered cards</span></div>
-            <div className="stat"><strong>{data.maps.length}</strong><span>maps</span></div>
-            <div className="stat"><strong>{data.notes.length}</strong><span>notes</span></div>
-            <div className="stat"><strong>{data.cards.length}</strong><span>flashcards</span></div>
-            <div className="stat"><strong>{stats.focusToday}m</strong><span>focused today</span></div>
-          </div>
-
-          <div className="dash-columns">
-            <div className="card-panel">
-              <div className="row-between">
-                <h2>Your maps</h2>
-                <button type="button" className="small" onClick={props.onCreateMap}>＋ New map</button>
-              </div>
-              {data.maps.length === 0 && <p className="muted">No maps yet.</p>}
-              <ul className="plain-list">
-                {[...data.maps]
-                  .sort((a, b) => b.updatedAt - a.updatedAt)
-                  .slice(0, 6)
-                  .map((m) => (
-                    <li key={m.id}>
-                      <button type="button" className="list-link" onClick={() => props.onOpenMap(m.id)}>
-                        {m.title}
-                        <span className="muted"> · {data.nodes.filter((n) => n.mapId === m.id).length} nodes</span>
-                      </button>
-                    </li>
-                  ))}
-              </ul>
-              <div className="row-gap">
-                <button type="button" onClick={props.onNewNote}>＋ Note</button>
-                <button type="button" onClick={props.onNewCard}>＋ Flashcard</button>
-              </div>
-            </div>
-            <div className="card-panel">
-              <h2>Needs attention</h2>
-              {stats.difficult.length === 0 ? (
-                <p className="muted">No difficult cards yet. Cards you keep forgetting will appear here.</p>
-              ) : (
-                <ul className="plain-list">
-                  {stats.difficult.map((c) => (
-                    <li key={c.id}>
-                      {c.front.replace(/\{\{c\d+::(.*?)(::.*?)?\}\}/g, '…').slice(0, 80)}
-                      <span className="muted"> · {c.lapses} lapses · {dueLabel(c, props.now)}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {props.dueCount > 0 && (
-                <button type="button" className="primary" onClick={props.onReview}>
-                  Review now ({props.dueCount})
-                </button>
-              )}
-            </div>
+          <h1>All caught up.</h1>
+          <p className="home-sub">Nothing due. Pick up where you left off, or start something new.</p>
+          <div className="row-gap">
+            <button type="button" className="primary big" onClick={props.onCreateMap}>New map</button>
+            <button type="button" className="text-btn" onClick={props.onFocus}>Focus timer</button>
           </div>
         </>
       )}
+
+      {recent.length > 0 && (
+        <div className="home-section">
+          <div className="section-head">
+            <h2>Continue</h2>
+            <div className="row-gap tight">
+              <button type="button" className="text-btn" onClick={props.onCreateMap}>＋ Map</button>
+              <button type="button" className="text-btn" onClick={props.onNewNote}>＋ Note</button>
+              <button type="button" className="text-btn" onClick={props.onNewCard}>＋ Card</button>
+            </div>
+          </div>
+          <ul className="recent-list">
+            {recent.map((item) => (
+              <li key={`${item.kind}-${item.id}`}>
+                <button
+                  type="button"
+                  className="recent-item"
+                  onClick={() => (item.kind === 'map' ? props.onOpenMap(item.id) : props.onOpenNote(item.id))}
+                >
+                  <span className="recent-kind">{item.kind === 'map' ? 'Map' : 'Note'}</span>
+                  <span className="recent-title">{item.title}</span>
+                  {item.meta && <span className="recent-meta">{item.meta}</span>}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {stats.difficult.length > 0 && (
+        <div className="home-section">
+          <h2>Needs attention</h2>
+          <ul className="recent-list">
+            {stats.difficult.slice(0, 3).map((c) => (
+              <li key={c.id}>
+                <button type="button" className="recent-item" onClick={props.onReview}>
+                  <span className="recent-kind">Card</span>
+                  <span className="recent-title">
+                    {c.front.replace(/\{\{c\d+::(.*?)(::.*?)?\}\}/g, '…').slice(0, 80)}
+                  </span>
+                  <span className="recent-meta">{c.lapses} lapses · {dueLabel(c, props.now)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <p className="quiet-stats">{quietStats.join('  ·  ')}</p>
     </section>
   );
 }
@@ -880,6 +1111,24 @@ function NotesView(props: {
   const [tagFilter, setTagFilter] = useState<string | null>(null);
   const [draft, setDraft] = useState({ title: '', body: '', tags: '' });
   const draftNoteId = useRef<string | null>(null);
+  const [showList, setShowList] = useState(true);
+  const liveRef = useRef({ draft, note: selectedNote, notes: data.notes, put: props.onPutNote });
+  liveRef.current = { draft, note: selectedNote, notes: data.notes, put: props.onPutNote };
+
+  // Flush a pending autosave when switching notes or leaving the view, so a
+  // fast click-away inside the debounce window never loses typing. Guarded
+  // against resurrecting a note that was just deleted/replaced.
+  useEffect(() => {
+    return () => {
+      const { draft: d, note, notes, put } = liveRef.current;
+      if (!note || draftNoteId.current !== note.id) return;
+      if (!notes.some((n) => n.id === note.id)) return;
+      const tags = d.tags.split(/[\s,]+/).filter(Boolean);
+      if (d.title !== note.title || d.body !== note.body || tags.join(' ') !== note.tags.join(' ')) {
+        put({ ...note, title: d.title || 'Untitled note', body: d.body, tags, updatedAt: Date.now() });
+      }
+    };
+  }, [selectedNote?.id]);
 
   useEffect(() => {
     if (selectedNote && draftNoteId.current !== selectedNote.id) {
@@ -933,16 +1182,31 @@ function NotesView(props: {
 
   const openLink = (title: string) => {
     const target = findNoteByTitle(data.notes, title);
-    if (target) props.onSelect(target.id);
-    else props.onCreateNote(title);
+    if (target) pick(target.id);
+    else {
+      props.onCreateNote(title);
+      setShowList(false);
+    }
+  };
+
+  const pick = (id: string) => {
+    props.onSelect(id);
+    setShowList(false);
   };
 
   return (
-    <section className="notes-view">
+    <section className={`notes-view ${showList ? 'show-list' : 'show-editor'}`}>
       <div className="notes-sidebar">
         <div className="row-between">
           <h2>Notes</h2>
-          <button type="button" className="primary small" onClick={() => props.onCreateNote()}>＋ New</button>
+          <button
+            type="button"
+            className="icon-btn subtle"
+            onClick={() => { props.onCreateNote(); setShowList(false); }}
+            aria-label="New note"
+          >
+            <PlusIcon size={17} />
+          </button>
         </div>
         <input
           value={filter}
@@ -971,14 +1235,14 @@ function NotesView(props: {
             ))}
           </div>
         )}
-        {visible.length === 0 && <p className="muted">No notes match. Create one — link ideas with [[Note title]].</p>}
+        {visible.length === 0 && <p className="quiet-empty-text">No notes match.</p>}
         <ul className="map-list">
           {visible.map((n) => (
             <li key={n.id}>
               <button
                 type="button"
                 className={selectedNote?.id === n.id ? 'map-item active' : 'map-item'}
-                onClick={() => props.onSelect(n.id)}
+                onClick={() => pick(n.id)}
               >
                 <strong>{n.title}</strong>
                 <span className="muted">{n.body.slice(0, 60) || 'Empty note'}{n.tags.length ? ` · ${n.tags.map((t) => '#' + t).join(' ')}` : ''}</span>
@@ -991,6 +1255,29 @@ function NotesView(props: {
       <div className="note-editor">
         {selectedNote ? (
           <>
+            <div className="note-topbar">
+              <button type="button" className="text-btn back-btn" onClick={() => setShowList(true)}>
+                <BackIcon size={15} /> Notes
+              </button>
+              <div className="row-gap tight">
+                <button
+                  type="button"
+                  className="text-btn"
+                  onClick={() => props.onMakeCard({ ...selectedNote, title: draft.title, body: draft.body })}
+                >
+                  ＋ Flashcard
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn subtle danger-hover"
+                  onClick={() => props.onDeleteNote(selectedNote)}
+                  aria-label="Delete note"
+                  title="Delete note"
+                >
+                  <TrashIcon size={16} />
+                </button>
+              </div>
+            </div>
             <input
               className="note-title"
               aria-label="Note title"
@@ -1012,18 +1299,13 @@ function NotesView(props: {
               placeholder={'Write your thinking here…\nLink another note like [[The four tones]] — clicking a link that does not exist yet creates it.\nAutosaves as you type.'}
               rows={12}
             />
-            <div className="row-gap">
-              <button type="button" onClick={() => props.onMakeCard({ ...selectedNote, title: draft.title, body: draft.body })}>
-                ＋ Flashcard from note
-              </button>
-              <button type="button" className="danger ghost" onClick={() => props.onDeleteNote(selectedNote)}>
-                Delete note
-              </button>
-              <span className="muted small">Autosaved · {new Date(selectedNote.updatedAt).toLocaleString()}</span>
-            </div>
+            <p className="note-meta">
+              Edited {new Date(selectedNote.updatedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+              {' · '}autosaves as you type
+            </p>
 
             <div className="note-preview">
-              <h3>Preview & links</h3>
+              <h3 className="section-label">Links</h3>
               {draft.body.trim() === '' ? (
                 <p className="muted">Nothing yet.</p>
               ) : (
@@ -1045,15 +1327,15 @@ function NotesView(props: {
                   )}
                 </p>
               )}
-              <h3>Backlinks</h3>
+              <h3 className="section-label">Backlinks</h3>
               {backlinks(data.notes, selectedNote).length === 0 ? (
-                <p className="muted">No other note links here yet. Mention [[{selectedNote.title}]] somewhere.</p>
+                <p className="quiet-empty-text">No backlinks yet.</p>
               ) : (
                 <ul className="plain-list">
                   {backlinks(data.notes, selectedNote).map((n) => (
                     <li key={n.id}>
-                      <button type="button" className="list-link" onClick={() => props.onSelect(n.id)}>
-                        ← {n.title}
+                      <button type="button" className="list-link" onClick={() => pick(n.id)}>
+                        {n.title}
                       </button>
                     </li>
                   ))}
@@ -1062,10 +1344,11 @@ function NotesView(props: {
             </div>
           </>
         ) : (
-          <div className="empty-box big">
-            <h2>Notes are where understanding deepens</h2>
-            <p>One idea per note. Link them with [[double brackets]] and watch a second brain grow.</p>
-            <button type="button" className="primary" onClick={() => props.onCreateNote()}>Create a note</button>
+          <div className="quiet-empty center">
+            <p>One idea per note. Link them with [[double brackets]].</p>
+            <button type="button" className="primary" onClick={() => { props.onCreateNote(); setShowList(false); }}>
+              Create a note
+            </button>
           </div>
         )}
       </div>
@@ -1094,6 +1377,7 @@ function CardFront({ card, revealed }: { card: CardDoc; revealed: boolean }) {
 }
 
 function ReviewView(props: {
+  active: boolean;
   data: AppData;
   now: number;
   onGrade: (card: CardDoc, grade: Grade) => void;
@@ -1136,7 +1420,7 @@ function ReviewView(props: {
     const handler = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
       if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') return;
-      if (!sessionActive) return;
+      if (!sessionActive || !props.active) return;
       if (e.key === ' ' && !revealed) {
         e.preventDefault();
         setRevealed(true);
@@ -1148,19 +1432,19 @@ function ReviewView(props: {
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionActive, revealed, current?.id, index, queue]);
+  }, [sessionActive, revealed, current?.id, index, queue, props.active]);
 
   return (
     <section className="review-view">
-      <div className="row-between">
+      <div className="row-between view-head">
         <h2>Review</h2>
-        <button type="button" className="primary small" onClick={props.onNewCard}>＋ New card</button>
+        <button type="button" className="text-btn" onClick={props.onNewCard}>＋ New card</button>
       </div>
 
       {sessionActive && current ? (
         <div className="review-card">
-          <p className="muted small">
-            Card {Math.min(index + 1, queue.length)} of {queue.length}
+          <p className="review-meta">
+            {queue.length - index} remaining
             {current.tags.length > 0 && <> · {current.tags.map((t) => '#' + t).join(' ')}</>}
           </p>
           <div className="progress-track" aria-hidden="true">
@@ -1173,48 +1457,50 @@ function ReviewView(props: {
           {revealed && current.back && <p className="card-back">{current.back}</p>}
           {!revealed ? (
             <button type="button" className="primary big" onClick={() => setRevealed(true)}>
-              Show answer <span className="muted">(Space)</span>
+              Show answer <kbd>Space</kbd>
             </button>
           ) : (
             <div className="grade-row" role="group" aria-label="Grade your recall">
               {(['again', 'hard', 'good', 'easy'] as Grade[]).map((g, i) => (
                 <button key={g} type="button" className={`grade ${g}`} onClick={() => grade(g)}>
                   <strong>{g[0].toUpperCase() + g.slice(1)}</strong>
-                  <span>{intervalLabel(current, g, now)} · {i + 1}</span>
+                  <span>{intervalLabel(current, g, now)} <kbd>{i + 1}</kbd></span>
                 </button>
               ))}
             </div>
           )}
           <button
             type="button"
-            className="ghost"
+            className="text-btn"
             onClick={() => { setQueue(null); setIndex(0); }}
           >
             End session
           </button>
         </div>
       ) : (
-        <div className="empty-box big">
+        <div className="quiet-empty center review-empty">
           {sessionDone ? (
             <>
-              <h2>Session complete 🎉</h2>
-              <p>You reviewed {doneCount} card{doneCount === 1 ? '' : 's'}. Future you says thanks.</p>
+              <span className="done-mark"><CheckIcon size={22} /></span>
+              <h2>Session complete</h2>
+              <p>{doneCount} card{doneCount === 1 ? '' : 's'} reviewed. Future you says thanks.</p>
             </>
           ) : due.length > 0 ? (
             <>
               <h2>{due.length} card{due.length === 1 ? '' : 's'} due</h2>
-              <p>Recall first, then reveal. Honest grading is what makes the schedule smart.</p>
+              <p>Recall first, then reveal. Honest grading makes the schedule smart.</p>
               <button type="button" className="primary big" onClick={start}>Start review</button>
             </>
           ) : data.cards.length > 0 ? (
             <>
-              <h2>All caught up ✓</h2>
-              <p>Nothing due right now. The next card returns {dueLabel([...data.cards].sort((a, b) => a.dueAt - b.dueAt)[0], now)}.</p>
+              <span className="done-mark"><CheckIcon size={22} /></span>
+              <h2>All caught up</h2>
+              <p>Next card returns {dueLabel([...data.cards].sort((a, b) => a.dueAt - b.dueAt)[0], now)}.</p>
             </>
           ) : (
             <>
               <h2>No flashcards yet</h2>
-              <p>Create one from a map node, a note, or right here. New cards are due immediately.</p>
+              <p>Make one from a node, a note, or right here — new cards are due immediately.</p>
               <button type="button" className="primary big" onClick={props.onNewCard}>Create a flashcard</button>
             </>
           )}
@@ -1225,8 +1511,8 @@ function ReviewView(props: {
       )}
 
       {data.cards.length > 0 && (
-        <div className="card-panel">
-          <h3>All cards ({data.cards.length})</h3>
+        <details className="all-cards">
+          <summary>All cards ({data.cards.length})</summary>
           <ul className="card-list">
             {[...data.cards]
               .sort((a, b) => a.dueAt - b.dueAt)
@@ -1240,15 +1526,22 @@ function ReviewView(props: {
                       {c.tags.length > 0 && <> · {c.tags.map((t) => '#' + t).join(' ')}</>}
                     </span>
                   </div>
-                  <div className="row-gap">
-                    <button type="button" className="small" onClick={() => props.onEditCard(c)}>Edit</button>
-                    <button type="button" className="small danger ghost" onClick={() => props.onDeleteCard(c)}>Delete</button>
+                  <div className="row-gap tight">
+                    <button type="button" className="text-btn" onClick={() => props.onEditCard(c)}>Edit</button>
+                    <button
+                      type="button"
+                      className="icon-btn subtle danger-hover"
+                      onClick={() => props.onDeleteCard(c)}
+                      aria-label="Delete card"
+                    >
+                      <TrashIcon size={15} />
+                    </button>
                   </div>
                 </li>
               ))}
           </ul>
           {data.cards.length > 100 && <p className="muted small">Showing the 100 soonest due.</p>}
-        </div>
+        </details>
       )}
     </section>
   );
@@ -1335,8 +1628,6 @@ function FocusView(props: {
 
   return (
     <section className="focus-view">
-      <h2>Focus</h2>
-      <p className="muted">One map, one note, one review queue at a time. {todayMinutes} focused minutes today.</p>
       <div className="focus-card">
         <p className="focus-phase">{phase === 'focus' ? 'Focus session' : 'Break'}</p>
         <p className="focus-clock" aria-live="off">{mm}:{ss}</p>
@@ -1347,14 +1638,14 @@ function FocusView(props: {
           <button type="button" className="primary big" onClick={toggle}>
             {running ? 'Pause' : remaining < durationMin * 60 && remaining > 0 ? 'Resume' : 'Start'}
           </button>
-          <button type="button" className="big" onClick={reset}>Reset</button>
+          <button type="button" className="text-btn" onClick={reset}>Reset</button>
         </div>
-        <div className="row-gap center" role="group" aria-label="Timer presets">
+        <div className="segmented" role="group" aria-label="Timer presets">
           {[15, 25, 50].map((min) => (
             <button
               key={min}
               type="button"
-              className={phase === 'focus' && durationMin === min ? 'tag active' : 'tag'}
+              className={phase === 'focus' && durationMin === min ? 'segment active' : 'segment'}
               onClick={() => setPreset(min, 'focus')}
             >
               {min}m focus
@@ -1364,7 +1655,7 @@ function FocusView(props: {
             <button
               key={min}
               type="button"
-              className={phase === 'break' && durationMin === min ? 'tag active' : 'tag'}
+              className={phase === 'break' && durationMin === min ? 'segment active' : 'segment'}
               onClick={() => setPreset(min, 'break')}
             >
               {min}m break
@@ -1381,13 +1672,16 @@ function FocusView(props: {
           </button>
         )}
       </div>
+      <p className="quiet-stats">
+        {todayMinutes > 0 ? `${todayMinutes} focused minutes today` : 'One map, one note, one queue at a time.'}
+      </p>
       {todaySessions.length > 0 && (
-        <div className="card-panel">
-          <h3>Today</h3>
+        <div className="home-section">
+          <h2>Today</h2>
           <ul className="plain-list">
             {todaySessions.map((f) => (
               <li key={f.id}>
-                {new Date(f.startedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} — {f.minutes} minutes {f.completed ? '✓' : ''}
+                {new Date(f.startedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} — {f.minutes} minutes{f.completed ? ' · completed' : ''}
               </li>
             ))}
           </ul>
@@ -1404,6 +1698,7 @@ function DataView(props: {
   onMerge: (data: AppData) => Promise<void>;
   onReplace: (data: AppData) => Promise<void>;
   onToast: (msg: string) => void;
+  askConfirm: (req: ConfirmRequest) => void;
 }) {
   const { data } = props;
   const [message, setMessage] = useState<string | null>(null);
@@ -1440,9 +1735,15 @@ function DataView(props: {
       const incoming = parseBackup(parsed);
       const summary = `${incoming.maps.length} maps, ${incoming.notes.length} notes, ${incoming.cards.length} cards`;
       if (mode === 'replace') {
-        if (!confirm(`Replace ALL current data with this backup (${summary})? This cannot be undone.`)) return;
-        await props.onReplace(incoming);
-        report(`Restored backup: ${summary}.`);
+        props.askConfirm({
+          title: 'Replace all current data?',
+          body: `This backup holds ${summary}. Everything currently in this browser will be replaced. This cannot be undone.`,
+          confirmLabel: 'Replace everything',
+          onConfirm: async () => {
+            await props.onReplace(incoming);
+            report(`Restored backup: ${summary}.`);
+          },
+        });
       } else {
         await props.onMerge(remapIds(incoming));
         report(`Imported and merged: ${summary}. Nothing was overwritten.`);
@@ -1467,27 +1768,24 @@ function DataView(props: {
 
   return (
     <section className="data-view">
-      <h2>Your data</h2>
-      <p>
-        Everything lives in this browser (IndexedDB) — no account, no server, nothing uploaded.
-        That also means <strong>clearing this site's browser data deletes your maps</strong>, so
-        export a backup now and then. Moving to another device? Export here, import there.
+      <h2 className="view-title">Data</h2>
+      <p className="view-sub">
+        Everything lives in this browser — no account, no server, nothing uploaded.
+        Clearing this site's browser data deletes it, so export a backup now and then.
+        Moving devices? Export here, import there.
       </p>
-      <div className="stat-grid small-grid">
-        <div className="stat"><strong>{data.maps.length}</strong><span>maps</span></div>
-        <div className="stat"><strong>{data.notes.length}</strong><span>notes</span></div>
-        <div className="stat"><strong>{data.cards.length}</strong><span>cards</span></div>
-        <div className="stat"><strong>{data.reviews.length}</strong><span>reviews</span></div>
-      </div>
+      <p className="quiet-stats">
+        {data.maps.length} maps · {data.notes.length} notes · {data.cards.length} cards · {data.reviews.length} reviews
+      </p>
 
       {message && <p className="alert success" role="status">{message}</p>}
       {error && <p className="alert" role="alert">{error}</p>}
 
-      <div className="card-panel">
-        <h3>Full backup (JSON)</h3>
+      <div className="data-section">
+        <h3>Full backup</h3>
         <p className="muted">Maps, nodes, notes, cards, scheduling and history — everything.</p>
         <div className="row-gap">
-          <button type="button" className="primary" onClick={exportBackup}>Download backup</button>
+          <button type="button" className="primary" onClick={exportBackup}><DownloadIcon size={16} /> Download backup</button>
           <button type="button" onClick={() => backupInput.current?.click()}>Import backup (merge)</button>
           <button
             type="button"
@@ -1518,8 +1816,8 @@ function DataView(props: {
         </div>
       </div>
 
-      <div className="card-panel">
-        <h3>Flashcards (Anki-compatible TSV / CSV)</h3>
+      <div className="data-section">
+        <h3>Flashcards</h3>
         <p className="muted">
           One card per line: <code>front ⇥ back ⇥ tags</code>. Cloze syntax{' '}
           <code>{'{{c1::answer}}'}</code> is preserved. Imported cards are due immediately.
@@ -1567,21 +1865,207 @@ function DataView(props: {
         </button>
       </div>
 
-      <div className="card-panel danger-zone">
-        <h3>Danger zone</h3>
-        <p className="muted">Delete everything stored in this browser. Export a backup first.</p>
+      <div className="data-section danger-zone">
+        <h3>Delete everything</h3>
+        <p className="muted">Remove all maps, notes and cards from this browser. Export a backup first.</p>
         <button
           type="button"
-          className="danger"
-          onClick={async () => {
-            if (!confirm('Delete ALL maps, notes and cards in this browser? This cannot be undone.')) return;
-            await props.onReplace(emptyData());
-            report('All local data deleted.');
-          }}
+          className="text-btn danger-text"
+          onClick={() =>
+            props.askConfirm({
+              title: 'Delete all local data?',
+              body: 'Every map, note and card in this browser will be removed. This cannot be undone.',
+              confirmLabel: 'Delete everything',
+              onConfirm: async () => {
+                await props.onReplace(emptyData());
+                report('All local data deleted.');
+              },
+            })
+          }
         >
           Delete all local data
         </button>
       </div>
     </section>
+  );
+}
+
+/* ================= Command palette & dialogs ================= */
+
+function CommandPalette(props: {
+  getItems: (query: string) => PaletteItem[];
+  onClose: () => void;
+}) {
+  const [query, setQuery] = useState('');
+  const [active, setActive] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  const items = useMemo(() => props.getItems(query), [props, query]);
+
+  useEffect(() => {
+    inputRef.current?.focus();
+  }, []);
+  useEffect(() => setActive(0), [query]);
+  useEffect(() => {
+    listRef.current
+      ?.querySelector('[aria-selected="true"]')
+      ?.scrollIntoView({ block: 'nearest' });
+  }, [active]);
+
+  const run = (item: PaletteItem | undefined) => {
+    if (!item) return;
+    props.onClose();
+    item.action();
+  };
+
+  let lastGroup = '';
+  return (
+    <div
+      className="palette-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Search and commands"
+      onMouseDown={(e) => { if (e.target === e.currentTarget) props.onClose(); }}
+    >
+      <div className="palette">
+        <div className="palette-input-row">
+          <SearchIcon size={17} />
+          <input
+            ref={inputRef}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search maps, notes, cards — or type a command"
+            aria-label="Search and commands"
+            role="combobox"
+            aria-expanded="true"
+            aria-controls="palette-list"
+            aria-activedescendant={items[active] ? `palette-${items[active].id}` : undefined}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                setActive((a) => Math.min(items.length - 1, a + 1));
+              } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                setActive((a) => Math.max(0, a - 1));
+              } else if (e.key === 'Enter') {
+                e.preventDefault();
+                run(items[active]);
+              } else if (e.key === 'Escape') {
+                props.onClose();
+              }
+            }}
+          />
+          <kbd>esc</kbd>
+        </div>
+        <ul className="palette-list" id="palette-list" role="listbox" ref={listRef}>
+          {items.length === 0 && <li className="palette-empty">No matches.</li>}
+          {items.map((item, i) => {
+            const showGroup = item.group !== lastGroup;
+            lastGroup = item.group;
+            return (
+              <li key={item.id}>
+                {showGroup && <p className="palette-group">{item.group}</p>}
+                <button
+                  type="button"
+                  id={`palette-${item.id}`}
+                  role="option"
+                  aria-selected={i === active}
+                  className={i === active ? 'palette-item active' : 'palette-item'}
+                  onMouseEnter={() => setActive(i)}
+                  onClick={() => run(item)}
+                >
+                  <span className="palette-label">{item.label}</span>
+                  {item.hint && <span className="palette-hint">{item.hint}</span>}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+        <p className="palette-foot">
+          <kbd>↑↓</kbd> navigate <kbd>↵</kbd> open
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function ShortcutsDialog(props: { onClose: () => void }) {
+  const rows: [string, string][] = [
+    ['⌘K / Ctrl+K', 'Search & commands'],
+    ['/', 'Search & commands'],
+    ['?', 'This dialog'],
+    ['Space', 'Reveal answer (review)'],
+    ['1 – 4', 'Grade Again / Hard / Good / Easy'],
+    ['Double-click', 'Add a node on the canvas'],
+    ['Delete', 'Remove selected node or connection'],
+    ['+ / −', 'Zoom the canvas'],
+    ['Esc', 'Cancel / deselect / close'],
+  ];
+  return (
+    <div
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Keyboard shortcuts"
+      onMouseDown={(e) => { if (e.target === e.currentTarget) props.onClose(); }}
+      onKeyDown={(e) => { if (e.key === 'Escape') props.onClose(); }}
+    >
+      <div className="modal narrow">
+        <div className="row-between">
+          <h2>Shortcuts</h2>
+          <button type="button" className="icon-btn subtle" onClick={props.onClose} aria-label="Close">
+            <XIcon size={17} />
+          </button>
+        </div>
+        <ul className="shortcut-list">
+          {rows.map(([keys, what]) => (
+            <li key={keys}>
+              <span>{what}</span>
+              <kbd>{keys}</kbd>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
+function ConfirmDialog(props: { request: ConfirmRequest; onClose: () => void }) {
+  const { request } = props;
+  const [busy, setBusy] = useState(false);
+  return (
+    <div
+      className="modal-backdrop"
+      role="alertdialog"
+      aria-modal="true"
+      aria-label={request.title}
+      onMouseDown={(e) => { if (e.target === e.currentTarget) props.onClose(); }}
+      onKeyDown={(e) => { if (e.key === 'Escape') props.onClose(); }}
+    >
+      <div className="modal narrow">
+        <h2>{request.title}</h2>
+        <p className="muted">{request.body}</p>
+        <div className="modal-actions">
+          <button type="button" autoFocus onClick={props.onClose} disabled={busy}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="danger-solid"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await request.onConfirm();
+              } finally {
+                props.onClose();
+              }
+            }}
+          >
+            {request.confirmLabel}
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }

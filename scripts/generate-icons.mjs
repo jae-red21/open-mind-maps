@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 const publicDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
 
 // Design in the 48x48 viewBox of icon.svg.
-const BG = [250, 247, 242];
+const BG = [250, 248, 244];
 const LINES = [
   [12, 14, 19, 20],
   [36, 14, 29, 20],
@@ -21,10 +21,10 @@ const LINE_COLOR = [148, 163, 184];
 const LINE_HALF_WIDTH = 1.2;
 const CIRCLES = [
   [24, 24, 7, [15, 118, 110]],
-  [8, 10, 5, [124, 58, 237]],
-  [40, 10, 5, [219, 39, 119]],
-  [9, 39, 5, [217, 119, 6]],
-  [40, 38, 5, [37, 99, 235]],
+  [8, 10, 5, [138, 147, 138]],
+  [40, 10, 5, [168, 176, 164]],
+  [9, 39, 5, [138, 147, 138]],
+  [40, 38, 5, [168, 176, 164]],
 ];
 
 function distToSegment(px, py, x1, y1, x2, y2) {
