@@ -681,7 +681,7 @@ export default function App() {
                       >
                         <strong>{m.title}</strong>
                         <span className="muted">
-                          {data.nodes.filter((n) => n.mapId === m.id).length} nodes
+                          {data.nodes.filter((n) => n.mapId === m.id).length} {data.nodes.filter((n) => n.mapId === m.id).length === 1 ? 'node' : 'nodes'}
                         </span>
                       </button>
                     </li>
@@ -998,7 +998,7 @@ function Dashboard(props: {
   const recent = [
     ...data.maps.map((m) => ({
       kind: 'map' as const, id: m.id, title: m.title, at: m.updatedAt,
-      meta: `${data.nodes.filter((n) => n.mapId === m.id).length} nodes`,
+      meta: `${data.nodes.filter((n) => n.mapId === m.id).length} {data.nodes.filter((n) => n.mapId === m.id).length === 1 ? 'node' : 'nodes'}`,
     })),
     ...data.notes.map((n) => ({
       kind: 'note' as const, id: n.id, title: n.title, at: n.updatedAt,
